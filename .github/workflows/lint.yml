@@ -1,0 +1,74 @@
+name: Lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: python sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Run ruff
+        run: |
+          . .github/versions.env
+          python -m pip install --quiet "ruff==$RUFF_VERSION"
+          ruff check src tests
+          ruff format --check src tests
+
+  shell:
+    name: shell scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run shellcheck
+        run: |
+          shellcheck --version | sed -n '2p'
+          shellcheck install.sh tools/build-pyz.sh ci/fetch-verify.sh
+
+  manual:
+    name: manual page
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run mandoc -Tlint
+        run: |
+          sudo apt-get install -y --no-install-recommends mandoc
+          mandoc -Tlint mailyzer.1
+
+  workflows:
+    name: workflow definitions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run actionlint
+        run: |
+          . .github/versions.env
+          url=https://github.com/rhysd/actionlint/releases/download
+          ci/fetch-verify.sh \
+            "$url/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            "$ACTIONLINT_SHA256" actionlint.tar.gz
+          tar xzf actionlint.tar.gz actionlint
+          ./actionlint -color

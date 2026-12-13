@@ -1,0 +1,35 @@
+name: FreeBSD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '7 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freebsd:
+    name: test in a virtual machine
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # the dependencies come as FreeBSD packages, the ones a port would use
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run the suite and the installer in a FreeBSD virtual machine
+        uses: vmactions/freebsd-vm@v1.5.9
+        with:
+          release: '14'
+          prepare: |
+            pkg install -y python3 py312-authres py312-dkimpy py312-dnspython \
+              py312-idna py312-pyspf py312-pynacl py312-pytest
+          run: |
+            PYTHONPATH=src python3 -m pytest -q -p no:cacheprovider
+            ./install.sh --prefix /tmp/mailyzer
+            /tmp/mailyzer/bin/mailyzer --version
+            ./install.sh --prefix /tmp/mailyzer --uninstall

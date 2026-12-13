@@ -1,5 +1,22 @@
 # mailyzer
 
+[![Tests][tests-badge]][tests-link]
+[![Install][install-badge]][install-link]
+[![FreeBSD][freebsd-badge]][freebsd-link]
+[![CodeQL][codeql-badge]][codeql-link]
+[![Lint][lint-badge]][lint-link]
+
+[tests-badge]: https://github.com/sysadmin-labs/mailyzer/actions/workflows/tests.yml/badge.svg
+[tests-link]: https://github.com/sysadmin-labs/mailyzer/actions/workflows/tests.yml
+[install-badge]: https://github.com/sysadmin-labs/mailyzer/actions/workflows/install.yml/badge.svg
+[install-link]: https://github.com/sysadmin-labs/mailyzer/actions/workflows/install.yml
+[freebsd-badge]: https://github.com/sysadmin-labs/mailyzer/actions/workflows/freebsd.yml/badge.svg
+[freebsd-link]: https://github.com/sysadmin-labs/mailyzer/actions/workflows/freebsd.yml
+[codeql-badge]: https://github.com/sysadmin-labs/mailyzer/actions/workflows/codeql.yml/badge.svg
+[codeql-link]: https://github.com/sysadmin-labs/mailyzer/actions/workflows/codeql.yml
+[lint-badge]: https://github.com/sysadmin-labs/mailyzer/actions/workflows/lint.yml/badge.svg
+[lint-link]: https://github.com/sysadmin-labs/mailyzer/actions/workflows/lint.yml
+
 mailyzer reads an e-mail message and tells you where it came from and
 whether its sender authentication holds up. It checks SPF, DKIM, ARC,
 DMARC and iprev itself, against live DNS, instead of trusting the

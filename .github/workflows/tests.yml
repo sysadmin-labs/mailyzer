@@ -1,0 +1,66 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Monday morning, so a dependency release that breaks mailyzer shows up
+    # here and not on somebody's mail server
+    - cron: '7 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ubuntu-latest no longer carries Python 3.9, the oldest one
+          # mailyzer supports
+          - { python: '3.9', os: ubuntu-24.04 }
+          - { python: '3.10', os: ubuntu-latest }
+          - { python: '3.11', os: ubuntu-latest }
+          - { python: '3.12', os: ubuntu-latest }
+          - { python: '3.13', os: ubuntu-latest }
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install with the newest dependencies
+        run: python -m pip install --quiet . PyNaCl pytest
+
+      - name: Run the suite
+        run: python -m pytest -q -p no:cacheprovider
+
+  oldest:
+    name: oldest dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # the lower bounds in pyproject.toml are promises; this holds them
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.9'
+
+      - name: Install with the oldest dependencies allowed
+        run: |
+          python -m pip install --quiet . pytest \
+            authres==1.2.0 dkimpy==1.1.0 dnspython==2.0.0 idna==3.0 pyspf==2.0.14
+
+      - name: Run the suite
+        run: python -m pytest -q -p no:cacheprovider

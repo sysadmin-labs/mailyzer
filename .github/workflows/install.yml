@@ -1,0 +1,78 @@
+name: Install
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '7 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  script:
+    name: install.sh
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Make sure the venv module is there
+        run: |
+          python3 -c 'import venv, ensurepip' 2>/dev/null ||
+            sudo apt-get install -y --no-install-recommends python3-venv
+
+      - name: Install, reinstall and remove as a user
+        run: |
+          ./install.sh
+          ~/.local/bin/mailyzer --version
+          MANPATH=~/.local/share/man man -w mailyzer
+          ./install.sh
+          ./install.sh --uninstall
+          test ! -e ~/.local/bin/mailyzer
+          test ! -e ~/.local/lib/mailyzer
+          test ! -e ~/.local/share/man/man1/mailyzer.1
+
+      - name: Install and remove system-wide
+        run: |
+          sudo ./install.sh
+          /usr/local/bin/mailyzer --version
+          printf 'From: a@example.org\n\nx\n' | /usr/local/bin/mailyzer -n
+          sudo ./install.sh --uninstall
+          test ! -e /usr/local/bin/mailyzer
+          test ! -e /usr/local/lib/mailyzer
+
+      - name: Leave a command that is not ours alone
+        run: |
+          prefix=$RUNNER_TEMP/foreign
+          mkdir -p "$prefix/bin"
+          printf '#!/bin/sh\n' > "$prefix/bin/mailyzer"
+          ./install.sh --prefix "$prefix" && exit 1
+          grep -qx '#!/bin/sh' "$prefix/bin/mailyzer"
+
+  pyz:
+    name: mailyzer.pyz on Python 3.9
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.9'
+
+      - name: Build it twice
+        run: |
+          PYTHON=python MINPYTHON=python tools/build-pyz.sh
+          sha256sum dist/mailyzer.pyz | tee first
+          PYTHON=python MINPYTHON=python tools/build-pyz.sh
+          sha256sum -c first
+
+      - name: Run it
+        run: |
+          python dist/mailyzer.pyz --version
+          printf 'From: a@example.org\n\nx\n' | python dist/mailyzer.pyz -n --json
