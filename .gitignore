@@ -1,0 +1,10 @@
+# local virtualenv
+.venv/
+
+# build and test leftovers
+build/
+dist/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

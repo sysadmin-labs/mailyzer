@@ -1,0 +1,7 @@
+# Versions bundled into mailyzer.pyz, all pure Python and checked to run
+# on the oldest Python mailyzer supports. Raise them deliberately.
+authres==1.2.0
+dkimpy==1.1.8
+dnspython==2.7.0
+idna==3.10
+pyspf==2.0.14

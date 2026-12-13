@@ -1,0 +1,305 @@
+.Dd December 12, 2026
+.Dt MAILYZER 1
+.Os
+.Sh NAME
+.Nm mailyzer
+.Nd analyze e-mail headers: SPF, DKIM, ARC, DMARC and the Received chain
+.Sh SYNOPSIS
+.Nm
+.Op Fl hjnV
+.Op Fl i Ar N
+.Op Fl -ip Ar address
+.Op Fl -helo Ar name
+.Op Fl -receiver Ar domain
+.Op Fl -nameserver Ar address
+.Op Fl -timeout Ar seconds
+.Op Fl -max-size Ar size
+.Op Fl -fail-on Cm dmarc | auth | warn
+.Op Fl -color Cm auto | always | never
+.Op Ar file
+.Sh DESCRIPTION
+.Nm
+reads a message in RFC 5322 format from
+.Ar file ,
+or from standard input when
+.Ar file
+is
+.Sq -
+or missing, and reports where it came from and whether its sender
+authentication holds up.
+.Pp
+It follows the Received chain to the hop where the message entered the
+receiving system and takes the sending IP address and HELO name from
+there.
+It then checks SPF, every DKIM signature, the ARC chain, DMARC with the
+DNS tree walk, and iprev itself, against live DNS.
+The client's address and reverse DNS name are read only from the
+receiving host's own remark, never from the HELO name.
+The receiver's domain comes from the newest hop that names a client.
+A hop counts as internal on a private address, or on a reverse DNS name
+in the receiver's domain that Postfix, Exim or Sendmail checked.
+A name the client chose, or one marked as unchecked, counts only when DNS
+shows that it points to the client's address; otherwise that hop is
+where the message entered.
+An authenticated submission, or a local one by a process on the host
+.Po Postfix
+.Qq from userid ,
+Sendmail
+.Qq from user@localhost
+and
+.Qq /Submit ,
+Exim and Courier
+.Qq with local ,
+Exim's sender login without an address, also on
+.Fl oMr
+reinjection,
+qmail
+.Qq invoked by uid ,
+OpenSMTPD
+.Qq [local]
+and
+.Qq with ESMTPA ,
+dma, nullmailer, sSMTP
+.Pc ,
+ends the chain: there is no SMTP hop to check SPF against.
+Any other field that names no client ends it as well, with a warning,
+except qmail's and simscan's records of network mail and Gmail's internal
+hops.
+Fetching
+.Pq fetchmail , getmail
+and mailbox delivery
+.Pq LMTP
+are steps inside the receiving system.
+Sendmail's
+.Qq (user@localhost)
+counts only next to its version comment.
+Yahoo and AOL write the client's address as the bare word after
+.Qq from ;
+it is read only in their shape, and an address in a remark after it
+makes the field unreadable.
+A message forwarded by a local program on the receiving host therefore
+ends there as well.
+A hop in Microsoft's format, which records no reverse DNS, with names of
+the receiver on both ends is passed over, but makes the sending address
+uncertain: SPF is then not evaluated, and DMARC can pass only on DKIM.
+.Pp
+The Authentication-Results and Received-SPF fields already in the message
+are shown for comparison and marked as written by the receiver
+.Pq trusted ,
+by another system after delivery
+.Pq foreign ,
+below an uncertain hop
+.Pq unconfirmed ,
+or as having arrived with the message
+.Pq untrusted .
+The Return-Path field is used only when the receiver wrote it, or when it
+agrees with the receiver's record.
+Gmail's results right below its own Received field, and the hop into an
+Exchange Online Protection frontend, are recognized as such.
+Results naming the receiver right below the entry hop, where OpenDKIM and
+OpenDMARC put them under Postfix and Sendmail, are not used and noted only
+as info; further down they are reported as forged.
+.Pp
+Findings name inconsistencies between header fields, weak DKIM
+signatures and disagreements with what the receiver recorded.
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl h , Fl -help
+Print a summary of the options and exit.
+.It Fl j , Fl -json
+Print the report as JSON.
+The top-level
+.Dq schema
+member gives the format version; each finding has a fixed
+.Dq id .
+.It Fl n , Fl -no-dns
+Make no DNS lookups; only parse the header fields.
+.It Fl i Ar N , Fl -inner Ar N
+Analyze the
+.Ar N Ns -th
+message attached to the input instead of the input itself, as in a
+report forwarded as an attachment.
+.It Fl -ip Ar address
+Use
+.Ar address
+as the sending IP address.
+.It Fl -helo Ar name
+The HELO name to go with
+.Fl -ip .
+.It Fl -receiver Ar domain
+The domain of the receiving system.
+By default it is taken from the newest Received field.
+.It Fl -nameserver Ar address
+Send DNS queries to
+.Ar address
+instead of the system resolver.
+May be given more than once.
+.It Fl -timeout Ar seconds
+Timeout for each DNS lookup; the default is 5.
+All lookups of one run together may take at most 60 seconds.
+.It Fl -max-size Ar size
+Refuse input larger than
+.Ar size
+bytes; a suffix
+.Cm k ,
+.Cm m
+or
+.Cm g
+multiplies.
+The default is 50m.
+.It Fl -fail-on Cm dmarc | auth | warn
+Exit with status 4 when DMARC fails
+.Pq Cm dmarc ,
+when any check fails
+.Pq Cm auth ,
+or when any check fails or any finding is a warning
+.Pq Cm warn .
+Exit with status 5 when the condition cannot be decided: a check it
+depends on had a temporary DNS error or was skipped, as with
+.Fl n .
+.It Fl -color Cm auto | always | never
+Color the text output.
+With
+.Cm auto ,
+the default, color is used on a terminal unless
+.Ev NO_COLOR
+is set.
+.It Fl V , Fl -version
+Print the version and exit.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev NO_COLOR
+Turns off color in
+.Cm auto
+mode.
+.It Ev MAILYZER_DEBUG
+Show a traceback on internal errors.
+.El
+.Sh EXIT STATUS
+.Bl -tag -width Ds -compact
+.It 0
+A report was printed.
+.It 1
+The input could not be read.
+.It 2
+Invalid options.
+.It 3
+Internal error.
+.It 4
+The condition given with
+.Fl -fail-on
+was met.
+.It 5
+The condition given with
+.Fl -fail-on
+could not be decided.
+.El
+.Sh EXAMPLES
+Analyze a saved message:
+.Pp
+.Dl $ mailyzer message.eml
+.Pp
+Let a mail filter hold everything that does not clearly pass DMARC:
+.Pp
+.Dl $ mailyzer --fail-on dmarc message.eml > /dev/null || echo hold
+.Pp
+Analyze the phishing message attached to a user's report, as JSON:
+.Pp
+.Dl $ mailyzer --inner 1 --json report.eml
+.Pp
+Check only the headers, without any network traffic:
+.Pp
+.Dl $ mailyzer -n message.eml
+.Sh STANDARDS
+RFC 5321, RFC 5322, RFC 6376, RFC 7208, RFC 7489 with the DMARCbis tree
+walk, RFC 8301, RFC 8463, RFC 8601, RFC 8617, RFC 9091.
+.Sh AUTHORS
+.An Jochen Neumeister Aq Mt joneum@FreeBSD.org
+.Sh CAVEATS
+The Received chain is read on the assumption that the receiving MTA
+writes the client's HELO name as one word, as Postfix, Exim, Sendmail,
+OpenSMTPD and qmail do.
+Against an MTA that writes any HELO text as it came, fields that cannot
+be read safely are refused, but not every arrangement of such text can be
+ruled out.
+Haraka is such an MTA.
+.Pp
+Milters other than OpenDKIM and OpenDMARC may put their
+Authentication-Results elsewhere; a field of the receiver further down is
+then reported as forged, though it is not used either way.
+.Pp
+Every client on a private address counts as internal: one in the LAN,
+a relay without AUTH, a client behind a proxy or NAT, a user who submits
+through localhost, and CGNAT addresses.
+The Received fields it brings along are read as the receiver's.
+A content filter that hands mail back through
+.Ic sendmail
+ends every chain at its local submission; check such mail with
+.Fl -ip .
+SpamAssassin's
+.Cm report_safe
+wrapper
+.Pq Qq from localhost ... with SpamAssassin
+names no client address and gives a warning; check the attached original
+with
+.Fl i Ar 1 .
+OpenSMTPD's
+.Cm mask-src
+leaves out the client and ends the chain.
+.Pp
+The checks run now, not at delivery time: a DKIM key rotated since then
+makes a valid signature fail, and changed SPF records change the result.
+.Pp
+Messages over 10 MB are not checked for DKIM and ARC signatures.
+.Pp
+The hop where the message entered is found without knowing the
+receiver's servers; without a public suffix list, a customer host of a
+shared hosting or cloud platform may count as part of the receiver.
+Every hop taken as internal by its name alone is listed as a finding:
+a note when it is named like the receiving host
+.Pq Li mx2.example.org No into Li mx1.example.org ,
+a warning, and an uncertain sending IP, when it comes from elsewhere in
+the domain; SPF and DMARC are evaluated in both cases.
+A Received field that no receiver writes on its own, with an open
+parenthesis or quote, a second from or by clause, a second client
+address before the receiving host, a quoted string or address anywhere
+but after for and envelope-from, a semicolon outside an address, or a
+client without a receiving host, is reported as unreadable, and the chain is
+not followed past it.
+Mailbox delivery over LMTP and fetching over IMAP or POP3 count as steps
+inside the receiving system.
+Postfix, Exim and Sendmail are recognized by the comment they write after
+the receiving host; Microsoft's own hosts by its IPv6 ranges
+2603:1000::/24 and 2a01:111::/32.
+A customer host named right next to the mail server gets only the note;
+a legitimate relay in a subdomain of the receiver gets the warning.
+The Gmail and Exchange Online rules apply only when the receiver itself is
+Gmail or Exchange Online; an organization's own gateway in front of
+Exchange Online is taken as the sender, so give the real one with
+.Fl -ip .
+Where a hop can be recognized as internal only by its HELO name, which
+the sender chooses, the report says so; confirm the address with
+.Fl -ip .
+.Sh SECURITY CONSIDERATIONS
+Every DNS lookup goes to name servers the sender may control.
+SPF macros, unique DKIM selectors and unique subdomains let the sender
+see when, and through which resolver, a message is being examined.
+Use
+.Fl n
+for a silent look at the headers, or
+.Fl -nameserver
+to query through a resolver that does not reveal you.
+.Pp
+Text from the message and from DNS is shown with control characters
+escaped, so a message cannot drive the terminal.
+.Pp
+A message cannot make the analysis run long either:
+only the first 50 Authentication-Results and Received-SPF fields are read,
+and of the Authentication-Results fields only those up to 4096 characters
+and up to 16384 characters in all.
+Anything left out is reported as
+.Sy header_flood
+or
+.Sy header_oversized .
