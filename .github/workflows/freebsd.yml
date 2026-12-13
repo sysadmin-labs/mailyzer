@@ -26,8 +26,9 @@ jobs:
         with:
           release: '14'
           prepare: |
-            pkg install -y python3 py312-authres py312-dkimpy py312-dnspython \
-              py312-idna py312-pyspf py312-pynacl py312-pytest
+            # -i: the PyNaCl package keeps the capitals of its port name
+            pkg install -y -i python3 py312-authres py312-dkimpy \
+              py312-dnspython py312-idna py312-pyspf py312-pynacl py312-pytest
           run: |
             PYTHONPATH=src python3 -m pytest -q -p no:cacheprovider
             ./install.sh --prefix /tmp/mailyzer
