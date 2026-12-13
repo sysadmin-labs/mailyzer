@@ -20,13 +20,26 @@ MAX_ARC_SETS = 10
 MAX_SIGNED_SIZE = 10 << 20
 
 
-def _tags(value: str) -> dict[str, str]:
-    tags = {}
+def _tags(value: str, fold: bool = False) -> tuple[dict[str, str], list[str]]:
+    """Tag=value list as tags and the names that appear more than once.
+
+    DKIM tag names are case-sensitive (RFC 6376 3.2), and dkimpy reads them
+    so: `D=` is not `d=`. Read them the same way, or the domain shown and
+    used for DMARC is not the one whose key verified the signature. DMARC
+    tags are ABNF literals and ignore case (fold).
+    """
+    tags: dict[str, str] = {}
+    twice = []
     for part in value.split(";"):
         key, sep, val = part.partition("=")
-        if sep:
-            tags.setdefault(key.strip().lower(), re.sub(r"\s+", "", val))
-    return tags
+        if not sep:
+            continue
+        key = key.strip().lower() if fold else key.strip()
+        if key in tags:
+            twice.append(key)
+            continue
+        tags[key] = re.sub(r"\s+", "", val)
+    return tags, twice
 
 
 def _asdict(obj) -> dict:
@@ -160,7 +173,7 @@ def _verify_one(raw: bytes, idx: int, item: DKIMResult, resolver: Resolver) -> N
     if not records:
         item.result, item.reason = "permerror", f"no key at {keyname}"
         return
-    key = _tags(
+    key, _ = _tags(
         records[0] if len(records) == 1 else next((r for r in records if "p=" in r), records[0])
     )
     if not key.get("p"):
@@ -177,8 +190,8 @@ def _verify_one(raw: bytes, idx: int, item: DKIMResult, resolver: Resolver) -> N
     logger.setLevel(logging.DEBUG)
     collect = _Collect()
     logger.handlers = [collect]
-    verifier = dkim.DKIM(raw, logger=logger, timeout=resolver.timeout)
     try:
+        verifier = dkim.DKIM(raw, logger=logger, timeout=resolver.timeout)
         ok = verifier.verify(idx=idx, dnsfunc=resolver.dkim_txt)
     except DNSError as exc:
         item.result = "temperror" if exc.temporary else "permerror"
@@ -194,6 +207,10 @@ def _verify_one(raw: bytes, idx: int, item: DKIMResult, resolver: Resolver) -> N
     except dkim.DKIMException as exc:
         item.result, item.reason = "permerror", str(exc)
         return
+    except Exception as exc:  # dkimpy fails on some malformed messages
+        item.result = "permerror"
+        item.reason = f"the message cannot be verified as it is ({exc.__class__.__name__})"
+        return
     item.key_bits = getattr(verifier, "keysize", None)
     if ok:
         item.result = "pass"
@@ -208,7 +225,7 @@ def check_dkim(
 ) -> list[DKIMResult]:
     results = []
     for idx, value in enumerate(signatures):
-        tags = _tags(value)
+        tags, twice = _tags(value)
         length = tags.get("l")
         item = DKIMResult(
             domain=a_label(tags.get("d")) or None,
@@ -221,6 +238,10 @@ def check_dkim(
         results.append(item)
         if idx >= MAX_SIGNATURES:
             item.reason = f"only the first {MAX_SIGNATURES} signatures are checked"
+            continue
+        if twice:
+            item.result = "permerror"
+            item.reason = f"tag {twice[0]}= appears more than once (RFC 6376 3.2)"
             continue
         if resolver is None:
             item.reason = "DNS lookups disabled"
@@ -271,6 +292,9 @@ def check_arc(raw: bytes, seals: int, resolver: Resolver | None) -> ARCResult:
         return ARCResult("temperror" if exc.temporary else "fail", str(exc), seals)
     except dkim.DKIMException as exc:
         return ARCResult("fail", str(exc), seals)
+    except Exception as exc:  # dkimpy fails on some malformed messages
+        why = f"the message cannot be verified as it is ({exc.__class__.__name__})"
+        return ARCResult("fail", why, seals)
     if isinstance(cv, bytes):
         cv = cv.decode()
     return ARCResult(cv if cv in ("pass", "fail", "none") else "fail", reason or "", seals)
@@ -312,7 +336,7 @@ def _record(resolver: Resolver, domain: str) -> dict[str, str] | None:
             found.append(txt)
     if len(found) != 1:
         return None
-    tags = _tags(found[0])
+    tags, _ = _tags(found[0], fold=True)
     for key in ("p", "sp", "np", "adkim", "aspf", "psd", "t"):
         if key in tags:
             tags[key] = tags[key].lower()  # ABNF literals ignore case

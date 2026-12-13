@@ -146,6 +146,16 @@ def _mailfrom(mail: Mail, entry, view):
     return None, None, notes
 
 
+_RECORDED_BAD = {"fail", "softfail", "permerror"}
+
+
+def recorded_failed(method: str, recorded: list[str]) -> bool:
+    """The receiver recorded a failure for the method and, for DKIM, no pass."""
+    if method == "dkim":
+        return "fail" in recorded and "pass" not in recorded
+    return any(r in _RECORDED_BAD for r in recorded)
+
+
 def _compare(view: dict, spf_r, dkim_r, dmarc_r) -> list[Finding]:
     """Differences between the receiver's recorded verdicts and the fresh ones."""
     out = []
@@ -155,19 +165,38 @@ def _compare(view: dict, spf_r, dkim_r, dmarc_r) -> list[Finding]:
         "dmarc": [dmarc_r.result],
     }
     for method, recorded in view["results"].items():
-        if method not in mine or "skipped" in mine[method]:
+        if method not in mine:
+            continue
+        # no signature now counts as not checked when the receiver recorded a
+        # failure, as --fail-on does; a recorded pass is compared below
+        unchecked = all(r in ("skipped", "temperror") for r in mine[method]) or (
+            method == "dkim" and not dkim_r and recorded_failed(method, recorded)
+        )
+        if unchecked:
+            # not checked now (-n, DNS trouble): the receiver's own failure is
+            # the best evidence there is, and --fail-on counts it
+            if recorded_failed(method, recorded):
+                out.append(
+                    Finding(
+                        f"{method}_recorded_fail",
+                        "warn",
+                        f"the receiver recorded {method}={'/'.join(recorded)} (not checked now)",
+                    )
+                )
             continue
         theirs_pass = "pass" in recorded
         mine_pass = "pass" in mine[method]
         if theirs_pass != mine_pass:
             # a pass now that the receiver did not see points at a wrong
             # sending hop (forged Received fields) and is worth a warning;
-            # the other way round usually means DNS changed since delivery
-            hint = (
-                " (DNS may have changed since delivery, e.g. a rotated DKIM key)"
-                if theirs_pass
-                else "; the sending hop may be forged"
-            )
+            # the other way round usually means DNS changed since delivery,
+            # or a signature that is gone from the message
+            if not theirs_pass:
+                hint = "; the sending hop may be forged"
+            elif method == "dkim" and not dkim_r:
+                hint = " (the message carries no DKIM-Signature now)"
+            else:
+                hint = " (DNS may have changed since delivery, e.g. a rotated DKIM key)"
             out.append(
                 Finding(
                     f"{method}_disagrees",
@@ -388,6 +417,7 @@ def analyze(
         "authentication_results": [
             {k: f[k] for k in ("field", "trust", "authserv_id", "results", "raw")} for f in fields
         ],
+        "recorded": {"source": view["source"], "results": view["results"]},
         "findings": [f.to_dict() for f in out],
         "dns_queries": resolver.queries if resolver else 0,
     }

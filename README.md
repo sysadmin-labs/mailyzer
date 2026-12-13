@@ -36,8 +36,9 @@ its own verdict, marked by who wrote them.
   names no client ends the chain too, with a warning (also `from
   localhost` without an address); only qmail's `(qmail N invoked from
   network)`, simscan's record and Gmail's internal `by 2002:...` are
-  passed over. Fetching (fetchmail, getmail `POP3-SSL`/`IMAP4-SSL`) and
-  mailbox delivery (LMTP) are steps inside the receiving system. Yahoo and
+  passed over. Fetching (IMAP, POP3, fetchmail, getmail
+  `POP3-SSL`/`IMAP4-SSL`) and mailbox delivery (LMTP, also Cyrus' LMTPA)
+  are steps inside the receiving system. Yahoo and
   AOL write the client's address as the bare word after `from`; that is
   read only in their shape.
   Quoted strings and addresses are read as RFC 5322 does, also inside
@@ -47,8 +48,6 @@ its own verdict, marked by who wrote them.
   host or anywhere but after `for` and `envelope-from`, a second client
   address before `by`, a `;` outside an address, a client without `by`)
   is reported as unreadable, and the chain is not followed past it.
-  Mailbox delivery (LMTP, also Cyrus' LMTPA) and fetching (IMAP, POP3,
-  fetchmail) count as steps inside the receiving system.
 - **Trust boundary**: `Authentication-Results` and `Received-SPF` fields
   above the entry hop come from the receiver (*trusted*) or from another
   system after delivery (*foreign*); those below came with the message
@@ -111,6 +110,81 @@ Authentication-Results fields only those up to 4096 characters and up to
 16384 characters in all. Anything left out is reported (`header_flood`,
 `header_oversized`).
 
+## Findings
+
+Every finding has a fixed id and a level: `warn` for what speaks against
+the message or makes the result unreliable, `info` for what is worth
+knowing. `--fail-on warn` trips on any `warn`.
+
+Receiving path:
+
+| id | level | meaning |
+|---|---|---|
+| `entry_unknown` | warn | no hop where the message entered could be found; nothing is checked against a sender |
+| `sender_ip_uncertain` | warn | a hop counts as internal by its name alone; fields below it may be forged |
+| `sender_ip_disagrees` | warn | the receiver recorded another sending IP than the Received chain shows |
+| `internal_submission` | info | submitted on the receiving system itself, no SMTP hop to check |
+| `local_message` | info | every hop is local |
+| `received_unreadable` | warn | a Received field cannot be read; the chain ends there (info below the entry hop) |
+| `relay_by_name` | warn | a public relay counts as internal by its name (info when named like the receiving host) |
+| `helo_claims_receiver` | warn | a client calls itself by a name of the receiver that DNS does not confirm (info with `-n`) |
+| `hop_clock_skew` | info | a hop is dated before the previous one |
+| `delivery_slow` | info | more than a day between Date and final delivery |
+
+Recorded results:
+
+| id | level | meaning |
+|---|---|---|
+| `results_injected` | warn | results below the entry hop name the receiver: forged |
+| `results_carried` | info | results below the entry hop from elsewhere: earlier hop or forged |
+| `results_unconfirmed` | info | results in the place a milter writes them, which a sender can fill too; not used |
+| `return_path_untrusted` | warn | Return-Path below the entry hop differs from the receiver's record (info when there is none) |
+| `spf_disagrees`, `dkim_disagrees`, `dmarc_disagrees` | warn | a pass now that the receiver did not record; the sending hop may be forged (info the other way round) |
+| `spf_recorded_fail`, `dkim_recorded_fail`, `dmarc_recorded_fail` | warn | the receiver recorded a failure that is not checked now (`-n`, DNS trouble); `--fail-on` counts it |
+| `header_flood` | warn | more than 50 Authentication-Results or Received-SPF fields |
+| `header_oversized` | warn | an Authentication-Results field too long to parse, or past the total |
+
+Header fields:
+
+| id | level | meaning |
+|---|---|---|
+| `from_missing`, `from_invalid` | warn | no From address, or one without a valid domain |
+| `from_multiple`, `from_repeated` | warn | several From addresses or From fields |
+| `from_trailing` | warn | text after the From address, which mail clients may show instead |
+| `display_name_address` | warn | the From display name shows another address |
+| `reply_to_foreign` | warn | Reply-To outside the From domain |
+| `return_path_foreign`, `sender_foreign`, `message_id_foreign` | info | Return-Path, Sender or Message-ID outside the From domain |
+| `return_path_missing`, `return_path_null`, `message_id_missing` | info | no Return-Path, the null path `<>`, no Message-ID |
+| `header_repeated` | warn | Subject, Date, To or Message-ID more than once |
+| `header_obsolete` | info | space before the colon of a field name (read as the field) |
+| `header_unreadable` | warn | a header line that is no field; the header ends there |
+| `date_missing`, `date_invalid`, `date_future` | info, warn, warn | Date missing, unreadable or in the future |
+| `date_after_first_hop` | warn | Date lies after the first Received hop |
+| `date_before_first_hop` | info | more than a day between Date and the first hop |
+
+Signatures and records:
+
+| id | level | meaning |
+|---|---|---|
+| `dkim_from_unsigned` | warn | a signature does not cover From |
+| `dkim_not_oversigned` | warn | a field appears twice and a signature does not cover every copy |
+| `dkim_body_length` | warn | a signature covers only part of the body (`l=`) |
+| `dkim_too_many` | warn | more than 10 signatures; only the first ones are checked |
+| `dkim_third_party` | info | only other domains than the From domain signed |
+| `dkim_short_key`, `dkim_testing` | info | a key under 2048 bits, a key in testing mode |
+| `dmarc_testing` | info | the DMARC policy is in testing mode |
+| `spf_macros` | info | the SPF record uses macros or `exp=`, which tell the sender of the lookup |
+| `iprev_fail` | info | no reverse DNS name of the sending IP leads back to it |
+
+The input:
+
+| id | level | meaning |
+|---|---|---|
+| `mbox_line` | info | a leading mbox `From ` line was removed |
+| `headers_only` | info | no body: DKIM body hashes cannot be checked |
+| `attached_message` | info | an attached message, see `--inner` |
+| `mime_too_deep` | warn | MIME nested too deeply; only the header fields were examined |
+
 ## Install
 
 One file, nothing else needed but Python 3.9 or later:
@@ -126,6 +200,9 @@ carries no PyNaCl, so Ed25519 signatures are reported as not checked. The
 bundled packages, in the versions of `tools/pyz-requirements.txt`, keep
 their licenses: authres (Apache 2.0), dkimpy (zlib style), dnspython
 (ISC), idna (BSD-3-Clause) and pyspf (Python Software Foundation License).
+The build is reproducible: the same sources, built with the same Python,
+pip and setuptools, give the same file (times come from
+`SOURCE_DATE_EPOCH`, otherwise from the last commit).
 
 Into its own virtual environment, with the manual page:
 
@@ -168,7 +245,8 @@ still be checked.
 Exit status: 0 report printed, 1 input not readable, 2 invalid options,
 3 internal error, 4 `--fail-on` condition met, 5 `--fail-on` condition
 undecided (a temporary DNS error, a check skipped, or `-n`). A mail filter
-should treat 5 like a failure or hold the message, not let it through.
+should treat 5, and 3 as well, like a failure or hold the message, not
+let it through.
 
 ## Before you look up a phishing message
 
@@ -229,7 +307,11 @@ as between Exchange Online hosts, the report says so; confirm with
 `--ip`. The receiver's domain is guessed from host names without a
 public suffix list: on shared hosting or cloud platforms (a customer VPS
 named in the same domain as the mail server, `amazonaws.com`), a
-customer's host may count as part of the receiver. Every public hop that
+customer's host may count as part of the receiver. Under suffixes that
+many organizations share, such as `nhs.uk`, `priv.at` or the US state
+domains (`k12.ca.us`), all of them count as one receiver: a relay of one
+trust into `mx.othertrust.nhs.uk` is taken as internal and reported only
+as `relay_by_name`. Every public hop that
 counts as internal only by its name is listed as a finding: a note for a
 relay named like the receiving host (`mx2.example.org` into
 `mx1.example.org`), a warning for one from elsewhere in the domain

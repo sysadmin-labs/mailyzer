@@ -22,9 +22,21 @@ classifiers = [
     "Environment :: Console",
     "Operating System :: POSIX",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Communications :: Email",
     "Topic :: Security",
 ]
+
+[project.urls]
+Homepage = "https://github.com/sysadmin-labs/mailyzer"
+Source = "https://github.com/sysadmin-labs/mailyzer"
+Issues = "https://github.com/sysadmin-labs/mailyzer/issues"
+Changelog = "https://github.com/sysadmin-labs/mailyzer/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 ed25519 = ["PyNaCl"]

@@ -177,6 +177,115 @@ mode.
 .It Ev MAILYZER_DEBUG
 Show a traceback on internal errors.
 .El
+.Sh FINDINGS
+Each finding has a fixed id and a level:
+.Sy warn
+for what speaks against the message or makes the result unreliable,
+.Sy info
+for what is worth knowing.
+.Fl -fail-on Cm warn
+trips on any
+.Sy warn .
+.Bl -tag -width Ds
+.It Sy entry_unknown
+(warn) No hop where the message entered could be found;
+nothing is checked against a sender.
+.It Sy sender_ip_uncertain
+(warn) A hop counts as internal by its name alone;
+fields below it may be forged.
+.It Sy sender_ip_disagrees
+(warn) The receiver recorded another sending IP than the Received chain shows.
+.It Sy internal_submission
+(info) Submitted on the receiving system itself, no SMTP hop to check.
+.It Sy local_message
+(info) Every hop is local.
+.It Sy received_unreadable
+(warn) A Received field cannot be read;
+the chain ends there (info below the entry hop).
+.It Sy relay_by_name
+(warn) A public relay counts as internal by its name (info when named like
+the receiving host).
+.It Sy helo_claims_receiver
+(warn) A client calls itself by a name of the receiver that DNS does not
+confirm (info with -n).
+.It Sy hop_clock_skew
+(info) A hop is dated before the previous one.
+.It Sy delivery_slow
+(info) More than a day between Date and final delivery.
+.It Sy results_injected
+(warn) Results below the entry hop name the receiver: forged.
+.It Sy results_carried
+(info) Results below the entry hop from elsewhere: earlier hop or forged.
+.It Sy results_unconfirmed
+(info) Results in the place a milter writes them, which a sender can fill too;
+not used.
+.It Sy return_path_untrusted
+(warn) Return-Path below the entry hop differs from the receiver's record
+(info when there is none).
+.It Sy spf_disagrees , Sy dkim_disagrees , Sy dmarc_disagrees
+(warn) A pass now that the receiver did not record;
+the sending hop may be forged (info the other way round).
+.It Sy spf_recorded_fail , Sy dkim_recorded_fail , Sy dmarc_recorded_fail
+(warn) The receiver recorded a failure that is not checked now (-n, DNS
+trouble);
+--fail-on counts it.
+.It Sy header_flood
+(warn) More than 50 Authentication-Results or Received-SPF fields.
+.It Sy header_oversized
+(warn) An Authentication-Results field too long to parse, or past the total.
+.It Sy from_missing , Sy from_invalid
+(warn) No From address, or one without a valid domain.
+.It Sy from_multiple , Sy from_repeated
+(warn) Several From addresses or From fields.
+.It Sy from_trailing
+(warn) Text after the From address, which mail clients may show instead.
+.It Sy display_name_address
+(warn) The From display name shows another address.
+.It Sy reply_to_foreign
+(warn) Reply-To outside the From domain.
+.It Sy return_path_foreign , Sy sender_foreign , Sy message_id_foreign
+(info) Return-Path, Sender or Message-ID outside the From domain.
+.It Sy return_path_missing , Sy return_path_null , Sy message_id_missing
+(info) No Return-Path, the null path <>, no Message-ID.
+.It Sy header_repeated
+(warn) Subject, Date, To or Message-ID more than once.
+.It Sy header_obsolete
+(info) Space before the colon of a field name (read as the field).
+.It Sy header_unreadable
+(warn) A header line that is no field; the header ends there.
+.It Sy date_missing , Sy date_invalid , Sy date_future
+(info, warn, warn) Date missing, unreadable or in the future.
+.It Sy date_after_first_hop
+(warn) Date lies after the first Received hop.
+.It Sy date_before_first_hop
+(info) More than a day between Date and the first hop.
+.It Sy dkim_from_unsigned
+(warn) A signature does not cover From.
+.It Sy dkim_not_oversigned
+(warn) A field appears twice and a signature does not cover every copy.
+.It Sy dkim_body_length
+(warn) A signature covers only part of the body (l=).
+.It Sy dkim_too_many
+(warn) More than 10 signatures; only the first ones are checked.
+.It Sy dkim_third_party
+(info) Only other domains than the From domain signed.
+.It Sy dkim_short_key , Sy dkim_testing
+(info) A key under 2048 bits, a key in testing mode.
+.It Sy dmarc_testing
+(info) The DMARC policy is in testing mode.
+.It Sy spf_macros
+(info) The SPF record uses macros or exp=, which tell the sender of the lookup.
+.It Sy iprev_fail
+(info) No reverse DNS name of the sending IP leads back to it.
+.It Sy mbox_line
+(info) A leading mbox From  line was removed.
+.It Sy headers_only
+(info) No body: DKIM body hashes cannot be checked.
+.It Sy attached_message
+(info) An attached message, see --inner.
+.It Sy mime_too_deep
+(warn) MIME nested too deeply; only the header fields were examined.
+.El
 .Sh EXIT STATUS
 .Bl -tag -width Ds -compact
 .It 0
@@ -196,6 +305,8 @@ The condition given with
 .Fl -fail-on
 could not be decided.
 .El
+.Pp
+A mail filter should treat 3 and 5 like a failure or hold the message.
 .Sh EXAMPLES
 Analyze a saved message:
 .Pp
@@ -257,6 +368,10 @@ Messages over 10 MB are not checked for DKIM and ARC signatures.
 The hop where the message entered is found without knowing the
 receiver's servers; without a public suffix list, a customer host of a
 shared hosting or cloud platform may count as part of the receiver.
+Under suffixes many organizations share, such as
+.Li nhs.uk ,
+.Li priv.at
+or the US state domains, all of them count as one receiver.
 Every hop taken as internal by its name alone is listed as a finding:
 a note when it is named like the receiving host
 .Pq Li mx2.example.org No into Li mx1.example.org ,

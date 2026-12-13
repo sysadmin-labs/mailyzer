@@ -1515,3 +1515,83 @@ def test_yahoo_shape_with_a_second_address_is_unreadable():
         ]
     )
     assert hop.broken and hop.from_ip is None
+
+
+# Obsolete and broken header syntax
+
+
+def test_from_with_space_before_colon_is_read():
+    report = run(b"From: a@evil.example\nFrom : ceo@victim.example\nSubject: s\n\nx\n")
+    assert {"from_repeated", "header_obsolete"} <= set(ids(report))
+
+
+def test_space_before_colon_does_not_end_the_header():
+    raw = (
+        b"From: a@bank.example\nTo : x@example.org\n"
+        b"Received: from mail.bank.example (mail.bank.example [85.13.140.7]) by "
+        b"mx.receiver.example (Postfix) with ESMTP; Fri, 11 Dec 2026 10:00:02 +0100\n\nx\n"
+    )
+    report = run(raw)
+    assert report["sender"]["ip"] == "85.13.140.7"
+    assert "header_unreadable" not in ids(report)
+
+
+def test_line_that_is_no_field_is_reported():
+    report = run(b"From: a@evil.example\nbroken line\nSubject: s\n\nx\n")
+    assert "header_unreadable" in ids(report)
+
+
+def test_text_after_from_address_is_reported():
+    report = run(b"From: <attacker@evil.example>ceo@victim.example\n\nx\n")
+    assert report["summary"]["from"] == "attacker@evil.example"
+    assert "from_trailing" in ids(report)
+
+
+def test_obsolete_syntax_keeps_signed_bytes():
+    raw = b"From : a@example.org\nSubject: s\n\nx\n"
+    from mailyzer.message import load
+
+    mail = load(raw)
+    assert mail.raw == raw and not mail.mbox_line
+    assert run(raw)["summary"]["from"] == "a@example.org"
+
+
+# what the receiver recorded, when nothing is checked now
+
+
+FAILED_AR = (
+    b"Authentication-Results: mx.example.net; spf=softfail smtp.mailfrom=bank.example; "
+    b"dkim=none; dmarc=fail header.from=bank.example\n"
+)
+
+
+def test_recorded_failure_is_a_warning_without_dns():
+    report = run(FAILED_AR + ENTRY + INJECTED_AR + MSG)
+    found = {f["id"]: f for f in report["findings"]}
+    assert found["dmarc_recorded_fail"]["level"] == "warn"
+    assert found["spf_recorded_fail"]["level"] == "warn"
+    assert report["recorded"]["results"]["dmarc"] == ["fail"]
+
+
+def test_forged_failure_below_the_entry_is_not_recorded():
+    report = run(ENTRY + FAILED_AR + MSG)
+    assert "dmarc_recorded_fail" not in ids(report)
+    assert report["recorded"]["results"] == {}
+
+
+def test_recorded_dkim_fail_next_to_a_pass_is_no_failure():
+    ar = b"Authentication-Results: mx.example.net; dkim=fail header.d=list.example; dkim=pass\n"
+    assert "dkim_recorded_fail" not in ids(run(ar + ENTRY + MSG))
+
+
+def test_recorded_pass_without_signature_names_the_missing_signature(dns):
+    ar = b"Authentication-Results: mx.example.net; dkim=pass header.d=bank.example\n"
+    dns.add("bank.example", "TXT", "v=spf1 ip4:85.13.140.0/24 -all")
+    report = run(ar + ENTRY + MSG, dns)
+    (f,) = [f for f in report["findings"] if f["id"] == "dkim_disagrees"]
+    assert "no DKIM-Signature" in f["text"] and "rotated" not in f["text"]
+
+
+def test_leading_continuation_line_is_reported():
+    report = run(b" leading continuation\nFrom: a@example.org\n\nx\n")
+    assert "header_unreadable" in ids(report)

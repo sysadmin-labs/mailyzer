@@ -63,6 +63,34 @@ def headers(mail: Mail, org: str | None) -> list[Finding]:
         )
     if len(mail.msg.get_all("From", [])) > 1:
         add(Finding("from_repeated", "warn", "more than one From header field"))
+    if mail.obsolete:
+        names = ", ".join(dict.fromkeys(mail.obsolete))
+        add(
+            Finding(
+                "header_obsolete",
+                "info",
+                f"space before the colon in {names} (obsolete syntax, RFC 5322 4.5): "
+                "read as a field",
+            )
+        )
+    if mail.unreadable is not None:
+        add(
+            Finding(
+                "header_unreadable",
+                "warn",
+                f"a header line is no field, the header fields end there: {mail.unreadable}",
+            )
+        )
+    for s in senders:
+        if s.trailing:
+            add(
+                Finding(
+                    "from_trailing",
+                    "warn",
+                    f"From has text after <{s.address}>: {s.trailing}; "
+                    "mail clients may show either",
+                )
+            )
     for name in ("Subject", "Date", "To", "Message-ID"):
         if len(mail.msg.get_all(name, [])) > 1:
             add(Finding("header_repeated", "warn", f"more than one {name} header field"))

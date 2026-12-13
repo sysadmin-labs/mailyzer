@@ -167,3 +167,40 @@ def test_non_utf8_terminal(eml, tmp_path):
         [sys.executable, "-m", "mailyzer", "-n", str(f)], capture_output=True, env=env
     )
     assert out.returncode == 0 and b"\\u65e5" in out.stdout
+
+
+def test_verdict_takes_the_recorded_failure_when_not_checked():
+    base = {
+        "spf": {"result": "skipped"},
+        "dkim": [],
+        "arc": {"result": "none"},
+        "dmarc": {"result": "skipped"},
+        "findings": [],
+    }
+    rep = dict(base, recorded={"results": {"dmarc": ["fail"]}})
+    assert cli.verdict(rep, "dmarc") == cli.EXIT_VERDICT
+    rep = dict(base, recorded={"results": {"dmarc": ["pass"]}})
+    assert cli.verdict(rep, "dmarc") == cli.EXIT_UNDECIDED
+    rep = dict(base, recorded={"results": {"dkim": ["fail"]}})
+    assert cli.verdict(rep, "auth") == cli.EXIT_VERDICT
+    rep = dict(base, recorded={"results": {"dkim": ["fail", "pass"]}})
+    assert cli.verdict(rep, "auth") == cli.EXIT_UNDECIDED
+    # a check made now is not overruled by what was recorded
+    rep = dict(base, dmarc={"result": "pass"}, recorded={"results": {"dmarc": ["fail"]}})
+    assert cli.verdict(rep, "dmarc") == cli.EXIT_OK
+
+
+def test_recorded_dkim_fail_without_signature_end_to_end(tmp_path, capsys):
+    f = tmp_path / "m.eml"
+    f.write_bytes(
+        b"Authentication-Results: mx.example.net; dkim=fail header.d=bank.example; spf=pass\n"
+        b"Received: from mail.bank.example (mail.bank.example [85.13.140.7]) by "
+        b"mx.example.net with ESMTPS; Fri, 11 Dec 2026 10:00:03 +0000\n"
+        b"From: a@bank.example\nDate: Fri, 11 Dec 2026 10:00:00 +0000\n\nx\n"
+    )
+    assert cli.main(["-n", "--json", "--fail-on", "auth", str(f)]) == cli.EXIT_VERDICT
+    found = {x["id"] for x in json.loads(capsys.readouterr().out)["findings"]}
+    assert "dkim_recorded_fail" in found
+    # and the same message without the recorded failure stays undecided
+    f.write_bytes(f.read_bytes().replace(b"dkim=fail", b"dkim=pass"))
+    assert cli.main(["-n", "--fail-on", "auth", str(f)]) == cli.EXIT_UNDECIDED

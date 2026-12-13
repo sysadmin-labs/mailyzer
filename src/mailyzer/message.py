@@ -14,7 +14,10 @@ from email.policy import compat32
 from io import BytesIO
 
 _HEADER_END = re.compile(rb"\r?\n\r?\n")
-_MBOX_FROM = re.compile(rb"\AFrom [^\r\n]*\r?\n")
+# an mbox separator, not "From : x", the obsolete form of the From field
+_MBOX_FROM = re.compile(rb"\AFrom (?![ \t]*:)[^\r\n]*\r?\n")
+_OBSOLETE = re.compile(rb"^([\x21-\x39\x3b-\x7e]+)[ \t]+:", re.M)
+_FIELD = re.compile(rb"[\x21-\x39\x3b-\x7e]+:|[ \t]|\Z")
 MAX_DEPTH = 20  # MIME nesting looked into for attached messages
 MAX_PARTS = 1000
 _ATTACHED = ("message/rfc822", "text/rfc822-headers", "message/global")
@@ -24,6 +27,7 @@ _ATTACHED = ("message/rfc822", "text/rfc822-headers", "message/global")
 class Address:
     display_name: str
     address: str
+    trailing: str = ""  # text after the closing ">", dropped from the address
 
     @property
     def domain(self) -> str:
@@ -45,6 +49,8 @@ class Mail:
     mbox_line: bool = False
     mime_error: bool = False  # MIME structure too deep to parse; headers only
     from_: list[Address] = field(default_factory=list)
+    obsolete: list[str] = field(default_factory=list)  # fields written "Name :"
+    unreadable: str | None = None  # first header line that is no field
 
     def get(self, name: str) -> str | None:
         value = self.msg.get(name)
@@ -214,9 +220,10 @@ def _addr_spec(text: str) -> str:
 
 def _one(element: str) -> Address | None:
     bare = _strip_comments(element).strip().rstrip(";")  # ";" ends a group
+    trailing = ""
     if "<" in bare:
         before, _, rest = bare.rpartition("<")
-        addr = rest.partition(">")[0]
+        addr, _, trailing = rest.partition(">")
         name = before
     else:
         addr, name = bare, ""
@@ -230,7 +237,7 @@ def _one(element: str) -> Address | None:
     addr = _addr_spec(addr)
     if not addr and not name:
         return None
-    return Address(decode(name) if name else "", re.sub(r"\s+", "", addr))
+    return Address(decode(name) if name else "", re.sub(r"\s+", "", addr), trailing.strip())
 
 
 def addresses(values: list[str]) -> list[Address]:
@@ -271,17 +278,33 @@ def load(data: bytes) -> Mail:
     mbox = bool(_MBOX_FROM.match(data))
     if mbox:
         data = data[_MBOX_FROM.match(data).end() :]
+    match = _HEADER_END.search(data)
+    head = data[: match.start()] if match else data
+    body = data[match.end() :] if match else b""
+    # RFC 5322 4.5 allows space before the colon ("From : x"); the standard
+    # library would take "From :" for an mbox line and drop the field, and any
+    # other such name for the end of the header. Parse a copy without it, the
+    # signature checks keep the bytes as they came.
+    obsolete = [m.group(1).decode("ascii") for m in _OBSOLETE.finditer(head)]
+    parsed = _OBSOLETE.sub(rb"\1:", head) + data[len(head) :] if obsolete else data
+    lines = re.split(rb"\r?\n", _OBSOLETE.sub(rb"\1:", head))
+    # a continuation line with no field above it belongs to nothing
+    unreadable = next(
+        (ln for i, ln in enumerate(lines) if not _FIELD.match(ln) or (i == 0 and ln[:1] in b" \t")),
+        None,
+    )
     mime_error = False
     try:
-        msg = message_from_bytes(data, policy=compat32)
+        msg = message_from_bytes(parsed, policy=compat32)
     except RecursionError:
         # nesting deep enough to exhaust the parser: keep the header fields
-        msg = BytesHeaderParser(policy=compat32).parsebytes(data)
+        msg = BytesHeaderParser(policy=compat32).parsebytes(parsed)
         mime_error = True
-    match = _HEADER_END.search(data)
-    body = data[match.end() :] if match else b""
     mail = Mail(
         raw=data, msg=msg, has_body=bool(body.strip()), mbox_line=mbox, mime_error=mime_error
     )
+    mail.obsolete = obsolete
+    if unreadable is not None:
+        mail.unreadable = unreadable[:200].decode("ascii", "replace")
     mail.from_ = addresses(mail.raw_all("From"))
     return mail

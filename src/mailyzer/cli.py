@@ -10,7 +10,7 @@ import os
 import sys
 
 from mailyzer import __version__
-from mailyzer.analyze import analyze
+from mailyzer.analyze import analyze, recorded_failed
 from mailyzer.dnsutil import Resolver
 from mailyzer.message import load
 from mailyzer.render import render
@@ -136,11 +136,22 @@ def verdict(report: dict, mode: str | None) -> int:
     cannot be decided (a temporary DNS error, a check that was skipped)."""
     if not mode:
         return EXIT_OK
-    dmarc = report["dmarc"]["result"]
+    recorded = report.get("recorded", {}).get("results", {})
+
+    def own(method: str, mine: list[str]) -> list[str]:
+        # a check not made now gives way to the receiver's recorded failure
+        open_ = all(r in _OPEN or (method == "dkim" and r == "none") for r in mine)
+        if open_ and recorded_failed(method, recorded.get(method, [])):
+            return ["fail"]
+        return mine
+
+    dmarc = own("dmarc", [report["dmarc"]["result"]])
     if mode == "dmarc":
-        results = [dmarc]
+        results = dmarc
     else:
-        results = [dmarc, report["spf"]["result"]] + [d["result"] for d in report["dkim"]]
+        # no signature now: only a failure the receiver recorded counts
+        dkim = [d["result"] for d in report["dkim"]] or ["none"]
+        results = dmarc + own("spf", [report["spf"]["result"]]) + own("dkim", dkim)
         if report["arc"]["result"] != "skipped":
             results.append(report["arc"]["result"])
     if any(r in _AUTH_BAD for r in results):

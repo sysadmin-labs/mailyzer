@@ -177,6 +177,61 @@ def test_dkim_signature_limit(keyed, dns):
     assert results[-1].result == "skipped" and "first 10" in results[-1].reason
 
 
+def test_dkim_tag_names_are_case_sensitive(dns, dkim_key, monkeypatch):
+    # dkimpy reads d= and passes over D=; the domain credited must be d=
+    priv, pub = dkim_key
+    dns.add("sel._domainkey.evil.example", "TXT", f"v=DKIM1; k=rsa; p={pub}")
+    dns.add("sel._domainkey.example.org", "TXT", f"v=DKIM1; k=rsa; p={pub}")
+    orig = dkim.DKIM.gen_header
+
+    def gen_header(self, fields, *args, **kw):
+        return orig(self, [(b"D", b"example.org"), (b"A", b"rsa-sha256")] + fields, *args, **kw)
+
+    monkeypatch.setattr(dkim.DKIM, "gen_header", gen_header)
+    raw = signed(priv, domain=b"evil.example", signature_algorithm=b"rsa-sha1")
+    monkeypatch.undo()
+    assert b"D=example.org" in raw
+    [r] = verify(raw, dns)
+    assert r.domain == "evil.example" and r.algorithm == "rsa-sha1"
+    assert r.result == "permerror" and "RFC 8301" in r.reason
+
+
+def test_dkim_tag_names_case_sensitive_pass(dns, dkim_key, monkeypatch):
+    priv, pub = dkim_key
+    dns.add("sel._domainkey.evil.example", "TXT", f"v=DKIM1; k=rsa; p={pub}")
+    orig = dkim.DKIM.gen_header
+
+    def gen_header(self, fields, *args, **kw):
+        return orig(self, [(b"D", b"example.org")] + fields, *args, **kw)
+
+    monkeypatch.setattr(dkim.DKIM, "gen_header", gen_header)
+    raw = signed(priv, domain=b"evil.example")
+    monkeypatch.undo()
+    [r] = verify(raw, dns)
+    assert r.result == "pass" and r.domain == "evil.example"
+
+
+def test_dkim_duplicate_tag_is_permerror(keyed, dns):
+    raw = signed(keyed).replace(b"d=example.org;", b"d=example.org; d=example.net;", 1)
+    [r] = verify(raw, dns)
+    assert r.result == "permerror" and "d=" in r.reason and r.domain == "example.org"
+
+
+def test_dkim_message_dkimpy_cannot_parse(keyed, dns):
+    # a continuation line before the first field makes dkimpy raise IndexError
+    [r] = verify(b" leading continuation\r\n" + signed(keyed), dns)
+    assert r.result == "permerror" and "cannot be verified" in r.reason
+
+
+def test_arc_message_dkimpy_cannot_parse(dns, dkim_key):
+    priv, pub = dkim_key
+    dns.add("arc._domainkey.example.net", "TXT", f"v=DKIM1; k=rsa; p={pub}")
+    message = b"Authentication-Results: mx.example.net; spf=pass\r\n" + BASE
+    raw = b"".join(dkim.arc_sign(message, b"arc", b"example.net", priv, b"mx.example.net"))
+    r = auth.check_arc(b" leading continuation\r\n" + raw + message, 1, dns)
+    assert r.result == "fail" and "cannot be verified" in r.reason
+
+
 def test_dkim_without_dns(dkim_key):
     [r] = verify(signed(dkim_key[0]), None)
     assert r.result == "skipped"
