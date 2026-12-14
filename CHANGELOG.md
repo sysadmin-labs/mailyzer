@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+- pyspf is imported from the library path even where its package also
+  installs `spf.py` as a command beside `mailyzer`, as the FreeBSD
+  `py-pyspf` package does. The copy in `bin` was loaded instead, Python 3.12
+  printed a SyntaxWarning from it, and a first run as root left
+  `__pycache__/spf.cpython-312.pyc` in `/usr/local/bin`.
+
 ## 0.1.0
 
 First release.

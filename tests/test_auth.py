@@ -1,4 +1,6 @@
+import importlib
 import re
+import sys
 
 import dkim
 import pytest
@@ -560,3 +562,17 @@ def test_exists_follows_rfc9091(monkeypatch):
     assert res.exists("x.example") is False  # NXDOMAIN or NODATA for A, AAAA and MX
     answers["MX"] = ["mx"]
     assert res.exists("x.example") is True
+
+
+def test_spf_not_loaded_from_the_script_directory(tmp_path, monkeypatch):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "spf.py").write_text("raise ImportError('the copy in bin was imported')\n")
+    (bindir / "mailyzer").write_text("")
+    monkeypatch.setattr(sys, "argv", [str(bindir / "mailyzer")])
+    monkeypatch.syspath_prepend(str(bindir))
+    monkeypatch.delitem(sys.modules, "spf")
+    monkeypatch.delitem(sys.modules, "mailyzer.auth")
+    fresh = importlib.import_module("mailyzer.auth")
+    assert not fresh.spf.__file__.startswith(str(bindir))
+    assert sys.path[0] == str(bindir)

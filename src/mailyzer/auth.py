@@ -3,15 +3,39 @@
 from __future__ import annotations
 
 import contextlib
+import importlib
 import logging
+import os
 import re
+import sys
 from dataclasses import dataclass, field
 
 import dkim
-import spf
 
 from mailyzer.dnsutil import DNSError, Resolver
 from mailyzer.util import a_label, under
+
+
+def _import_spf():
+    """Import pyspf from the library path, not from the directory of the running script.
+
+    The FreeBSD py-pyspf package installs spf.py as a command too. Python puts the directory of a
+    script first on sys.path, so the mailyzer command in that same directory
+    would load the copy meant to be run, and write bytecode beside it.
+    """
+    script = sys.argv[0] if sys.argv else ""
+    if not script or not os.path.isfile(script):
+        return importlib.import_module("spf")
+    here = os.path.dirname(os.path.abspath(script))
+    saved = sys.path[:]
+    sys.path[:] = [p for p in saved if os.path.abspath(p or os.curdir) != here]
+    try:
+        return importlib.import_module("spf")
+    finally:
+        sys.path[:] = saved
+
+
+spf = _import_spf()
 
 MAX_SIGNATURES = 10
 MAX_ARC_SETS = 10
